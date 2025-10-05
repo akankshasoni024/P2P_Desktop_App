@@ -1,107 +1,101 @@
 # storage.py
-import json
-import os
-import threading
+import sqlite3
 import time
-from pathlib import Path
+from utils.tags import tags_to_str, normalize_tags, tags_match
 
-def _now_ts() -> float:
-    return time.time()
-
-def _peer_key(name: str, ip: str, port: int) -> str:
-    return f"{name}@{ip}:{port}"
+DB_FILE = "storage.db"
 
 class Storage:
-    """
-    Very small local JSON storage for:
-      - friends (people you've chatted with)
-      - messages (per peer)
-    File lives in: ~/.p2p_desktop_app/state.json
-    """
-    def __init__(self, path: str | None = None):
-        if path is None:
-            base = Path(os.path.expanduser("~")) / ".p2p_desktop_app"
-            base.mkdir(parents=True, exist_ok=True)
-            path = str(base / "state.json")
-        self.path = path
-        self._lock = threading.Lock()
-        self._data = {"friends": {}, "messages": {}}  # keys are peer_key
+    def __init__(self, db_path=DB_FILE):
+        self.db_path = db_path
+        self._ensure_tables()
 
-        self._load()
+    def _connect(self):
+        return sqlite3.connect(self.db_path)
 
-    # ---------- low-level ----------
-    def _load(self):
-        try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                self._data = json.load(f)
-            # sanity
-            self._data.setdefault("friends", {})
-            self._data.setdefault("messages", {})
-        except FileNotFoundError:
-            self._save()
-        except Exception:
-            # if corrupt, back it up and start fresh
-            try:
-                bak = self.path + ".bak"
-                os.replace(self.path, bak)
-            except Exception:
-                pass
-            self._data = {"friends": {}, "messages": {}}
-            self._save()
+    def _ensure_tables(self):
+        conn = self._connect()
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS friends (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT,
+                ip TEXT,
+                port INTEGER,
+                last_seen REAL,
+                tags TEXT DEFAULT ''
+            )
+        """)
 
-    def _save(self):
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self._data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.path)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE,
+                password TEXT,
+                display_name TEXT,
+                bio TEXT,
+                location TEXT,
+                interests TEXT
+            )
+        """)
+        
+        conn.commit()
+        conn.close()
 
-    # ---------- friends ----------
-    def upsert_friend(self, name: str, ip: str, port: int):
-        """
-        Add/update a friend (someone you've chatted with).
-        """
-        key = _peer_key(name, ip, port)
-        with self._lock:
-            self._data["friends"][key] = {
-                "name": name,
-                "ip": ip,
-                "port": int(port),
-                "last_spoke": _now_ts(),
-            }
-            self._save()
-        return key
-
-    def get_friends(self) -> list[dict]:
-        """
-        Returns a list of friend dicts sorted by last_spoke desc.
-        """
-        with self._lock:
-            friends = list(self._data["friends"].values())
-        friends.sort(key=lambda x: x.get("last_spoke", 0), reverse=True)
-        return friends
-
-    # ---------- messages ----------
-    def add_message(self, peer_key: str, role: str, text: str, ts: float | None = None):
-        """
-        Append a message to a peer's history.
-        role: "me" or "peer"
-        """
-        if ts is None:
-            ts = _now_ts()
-        item = {"role": role, "text": text, "ts": ts}
-        with self._lock:
-            self._data["messages"].setdefault(peer_key, [])
-            self._data["messages"][peer_key].append(item)
-            self._save()
-
-    def get_messages(self, peer_key: str, limit: int = 200) -> list[dict]:
-        with self._lock:
-            msgs = list(self._data["messages"].get(peer_key, []))
-        if limit and len(msgs) > limit:
-            return msgs[-limit:]
-        return msgs
-
-    # ---------- helpers for callers ----------
     @staticmethod
-    def make_peer_key(name: str, ip: str, port: int) -> str:
-        return _peer_key(name, ip, port)
+    def make_key(name, ip, port):
+        return f"{name}|{ip}|{port}"
+
+    def upsert_friend(self, name, ip, port, last_seen=None, tags=None):
+        """Create or update friend; tags optional."""
+        tstr = tags_to_str(tags) if tags else ""
+        conn = self._connect()
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM friends WHERE ip=? AND port=?", (ip, port))
+        row = cur.fetchone()
+        if row:
+            cur.execute("""
+                UPDATE friends
+                SET name=?, last_seen=?, tags=COALESCE(NULLIF(?,''), tags)
+                WHERE ip=? AND port=?
+            """, (name, last_seen or time.time(), tstr, ip, port))
+        else:
+            cur.execute("""
+                INSERT INTO friends (name, ip, port, last_seen, tags)
+                VALUES (?, ?, ?, ?, ?)
+            """, (name, ip, port, last_seen or time.time(), tstr))
+        conn.commit()
+        conn.close()
+
+    def set_friend_tags(self, ip, port, tags):
+        tstr = tags_to_str(tags)
+        conn = self._connect()
+        cur = conn.cursor()
+        cur.execute("UPDATE friends SET tags=? WHERE ip=? AND port=?", (tstr, ip, port))
+        conn.commit()
+        conn.close()
+
+    def get_friends(self):
+        conn = self._connect()
+        cur = conn.cursor()
+        cur.execute("SELECT name, ip, port, last_seen, tags FROM friends ORDER BY last_seen DESC")
+        rows = cur.fetchall()
+        conn.close()
+        return [
+            {"name": r[0], "ip": r[1], "port": r[2], "last_seen": r[3], "tags": r[4] or ""}
+            for r in rows
+        ]
+
+    def get_friends_by_tags(self, query_tags, require_all=True):
+        """Return filtered friends by tag query."""
+        q = normalize_tags(query_tags)
+        all_f = self.get_friends()
+        return [f for f in all_f if tags_match(f.get("tags", ""), q, require_all=require_all)]
+
+    def remove_friend(self, key):
+        name, ip, port = key.split("|")
+        conn = self._connect()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM friends WHERE ip=? AND port=?", (ip, port))
+        conn.commit()
+        conn.close()
