@@ -5,7 +5,7 @@ from tkinter import ttk
 from typing import Optional, Tuple
 
 from net.peer_conn import PeerConn
-from storage import Storage
+from db.storage import Storage
 
 
 class ChatWindow(tk.Toplevel):

@@ -1,8 +1,13 @@
 import sqlite3
 import customtkinter as ctk
 from tkinter import messagebox
+import os
 
-DB_FILE = "storage.db"
+# Create a directory for the database if it doesn't exist
+if not os.path.exists('db'):
+    os.makedirs('db')
+
+DB_FILE = "db/storage.db"
 
 class AuthApp(ctk.CTk):
     def __init__(self):
@@ -12,6 +17,9 @@ class AuthApp(ctk.CTk):
         self.resizable(False, False)
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
+        
+        # This attribute will store the user data after a successful login
+        self.logged_in_user = None
 
         self.create_users_table()
         self.show_login()
@@ -60,10 +68,12 @@ class AuthApp(ctk.CTk):
             conn.close()
 
             if user:
-                messagebox.showinfo("Success", f"Welcome {user[1]}!")  # show username
+                messagebox.showinfo("Success", f"Welcome {user[1]}!")
+                # --- KEY CHANGE ---
+                # 1. Store the ENTIRE user record (as a tuple).
+                self.logged_in_user = user 
+                # 2. Destroy the window. This will end the mainloop().
                 self.destroy()
-                import main
-                main.run_app(user[1])  # Pass username instead of display name
             else:
                 messagebox.showerror("Error", "Invalid username or password")
 
@@ -104,23 +114,13 @@ class AuthApp(ctk.CTk):
         ctk.CTkButton(self, text="Back to Login", command=self.show_login, width=160).pack(pady=5)
 
 def authenticate_and_get_user():
-    import threading
-
-    user_result = {}
-
-    def start_auth():
-        app = AuthApp()
-        app.mainloop()
-        # We'll store the result when login happens
-        user_result['name'] = getattr(app, 'logged_in_user', None)
-
-    t = threading.Thread(target=start_auth)
-    t.start()
-    t.join()
-
-    return user_result.get('name')
-
-
-if __name__ == "__main__":
+    """
+    Creates and runs the authentication app on the main thread.
+    Returns the username upon successful login, or None.
+    """
     app = AuthApp()
     app.mainloop()
+
+    # After the mainloop is finished, we return the user data that was stored.
+    return app.logged_in_user
+

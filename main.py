@@ -2,24 +2,33 @@
 from ui.discover import DiscoverApp
 from auth import authenticate_and_get_user
 import sys
-import tkinter as tk
+
+# This file starts the application.
 
 if __name__ == "__main__":
-    user = authenticate_and_get_user()
-    if not user:
+    # This returns a tuple with all user data, e.g., (1, 'user1', 'pass', 'User One', ...)
+    user_data_tuple = authenticate_and_get_user()
+    
+    if not user_data_tuple:
         print("User not authenticated. Exiting.")
         sys.exit(0)
 
-    print("Logged in user:", user)
+    # Convert the database tuple into a more user-friendly dictionary
+    user = {
+        "id": user_data_tuple[0],
+        "username": user_data_tuple[1],
+        "password": user_data_tuple[2],
+        "display_name": user_data_tuple[3],
+        "bio": user_data_tuple[4],
+        "location": user_data_tuple[5],
+        "interests": user_data_tuple[6]
+    }
 
-    app = DiscoverApp()
+    print("Logged in user:", user["username"])
 
-    try:
-        # Autofill display name from login
-        if hasattr(app, "display_name_entry") and isinstance(app.display_name_entry, tk.Entry):
-            app.display_name_entry.delete(0, "end")
-            app.display_name_entry.insert(0, user.get("display_name") or user.get("username"))
-    except Exception as e:
-        print("Autofill error:", e)
-
+    # --- KEY CHANGE ---
+    # We now pass the entire 'user' dictionary into the DiscoverApp.
+    # This resolves the TypeError.
+    app = DiscoverApp(current_user=user)
     app.mainloop()
+

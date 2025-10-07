@@ -9,18 +9,20 @@ from typing import Optional
 from net.presence import Presence
 from net.inbox import InboxServer
 from ui.chat_window import ChatWindow
-from storage import Storage
+from db.storage import Storage
 from utils.tags import normalize_tags, tags_match
-from user_discovery import UserDiscovery
-
+from db.user_discovery import UserDiscovery
 
 
 class DiscoverApp(tk.Tk):
-    def __init__(self):
+    # --- KEY CHANGE ---
+    # The __init__ method now accepts the logged-in user's data.
+    def __init__(self, current_user: dict):
         super().__init__()
         self.title("P2P Discover + Chat (Tag Discovery)")
         self.geometry("900x600")
 
+        self.current_user = current_user
         self.storage = Storage()
 
         # --- top: name + tags + online ---
@@ -28,12 +30,18 @@ class DiscoverApp(tk.Tk):
         top.pack(side=tk.TOP, fill=tk.X)
 
         ttk.Label(top, text="Display Name:").pack(side=tk.LEFT)
-        self.name_var = tk.StringVar(value=f"User-{random.randint(100,999)}")
+        self.name_var = tk.StringVar()
+        # --- KEY CHANGE ---
+        # Set the display name from the logged-in user's data.
+        display_name = self.current_user.get("display_name") or self.current_user.get("username")
+        self.name_var.set(display_name)
+        
         ttk.Entry(top, textvariable=self.name_var, width=18).pack(side=tk.LEFT, padx=(4, 12))
 
         ttk.Label(top, text="Tags:").pack(side=tk.LEFT)
         self.tags_var = tk.StringVar(value="")
         ttk.Entry(top, textvariable=self.tags_var, width=28).pack(side=tk.LEFT, padx=(4, 12))
+
 
         self.go_btn = ttk.Button(top, text="Go Online", command=self.on_start)
         self.go_btn.pack(side=tk.LEFT)
@@ -45,8 +53,8 @@ class DiscoverApp(tk.Tk):
         search_frame = ttk.Frame(self, padding=6)
         search_frame.pack(side=tk.TOP, fill=tk.X)
         ttk.Label(search_frame, text="Search tags:").pack(side=tk.LEFT)
-        self.search_var = tk.StringVar()
-        ttk.Entry(search_frame, textvariable=self.search_var, width=30).pack(side=tk.LEFT, padx=4)
+        self.search_tags_var = tk.StringVar()
+        ttk.Entry(search_frame, textvariable=self.search_tags_var, width=30).pack(side=tk.LEFT, padx=4)
         self.match_all_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(search_frame, text="Match All", variable=self.match_all_var).pack(side=tk.LEFT, padx=6)
         ttk.Button(search_frame, text="Search", command=self.do_tag_search).pack(side=tk.LEFT)
@@ -283,8 +291,8 @@ class DiscoverApp(tk.Tk):
         search_frame.pack(fill=tk.X, pady=4)
 
         ttk.Label(search_frame, text="Search:").pack(side=tk.LEFT, padx=(0,5))
-        self.search_var = tk.StringVar()
-        search_entry = ttk.Entry(search_frame, textvariable=self.search_var, width=30)
+        self.search_users_var = tk.StringVar()
+        search_entry = ttk.Entry(search_frame, textvariable=self.search_users_var, width=30)
         search_entry.pack(side=tk.LEFT)
         ttk.Button(search_frame, text="Go", command=self._do_search).pack(side=tk.LEFT, padx=4)
 
