@@ -60,11 +60,10 @@ class AuthApp(ctk.CTk):
             conn.close()
 
             if user:
-                messagebox.showinfo("Success", f"Welcome {user[3]}!")
+                messagebox.showinfo("Success", f"Welcome {user[1]}!")  # show username
                 self.destroy()
                 import main
-                self.logged_in_user = user[3]
-                self.destroy()     # pass display_name
+                main.run_app(user[1])  # Pass username instead of display name
             else:
                 messagebox.showerror("Error", "Invalid username or password")
 
